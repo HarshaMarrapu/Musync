@@ -30,11 +30,12 @@ public class SecurityConfig {
 
     @Bean
 public SecurityFilterChain securityFilterChain(
-        HttpSecurity http
+        HttpSecurity http,
+        org.springframework.web.cors.UrlBasedCorsConfigurationSource corsConfigurationSource
 ) throws Exception {
 
     http
-        .cors(Customizer.withDefaults())
+        .cors(cors -> cors.configurationSource(corsConfigurationSource))
         .csrf(csrf -> csrf.disable())
 
                 // Do not create HTTP sessions
