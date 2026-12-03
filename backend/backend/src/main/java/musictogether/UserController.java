@@ -1,26 +1,7 @@
 package musictogether;
 
-import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
-
-@RestController
-@RequestMapping("/api/users")
+// Registration is handled exclusively by AuthController.
+// Legacy user creation and listing endpoints intentionally removed.
 public class UserController {
-
-    private final UserRepository userRepository;
-
-    public UserController(UserRepository userRepository) {
-        this.userRepository = userRepository;
-    }
-
-    @PostMapping
-    public User createUser(@RequestBody User user) {
-        return userRepository.save(user);
-    }
-
-    @GetMapping
-    public List<User> getUsers() {
-        return userRepository.findAll();
-    }
+    private UserController() {}
 }

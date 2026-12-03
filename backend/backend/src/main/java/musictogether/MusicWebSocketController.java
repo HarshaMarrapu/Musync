@@ -74,47 +74,10 @@ public class MusicWebSocketController {
             StompHeaderAccessor accessor,
             Principal principal) {
 
-        try {
-
-            /*
-             * Prefer the JWT sent with the individual STOMP message.
-             */
-            String authorization =
-                    accessor.getFirstNativeHeader("Authorization");
-
-            if (authorization != null &&
-                    authorization.startsWith("Bearer ")) {
-
-                String token =
-                        authorization.substring(7).trim();
-
-                String email =
-                        jwtService.extractEmail(token);
-
-                return userRepository
-                        .findByEmail(email)
-                        .orElse(null);
-            }
-
-            /*
-             * Fallback to authenticated STOMP Principal.
-             */
-            if (principal != null) {
-
-                return userRepository
-                        .findByEmail(principal.getName())
-                        .orElse(null);
-            }
-
-        } catch (Exception e) {
-
-            System.out.println(
-                    "WebSocket authentication failed: "
-                            + e.getMessage()
-            );
+        if (principal == null) {
+            return null;
         }
-
-        return null;
+        return userRepository.findByEmail(principal.getName()).orElse(null);
     }
 
     // =========================================================
@@ -188,7 +151,8 @@ public class MusicWebSocketController {
                          "NEXT",
                          "PREVIOUS",
                          "QUEUE_ADD",
-                         "QUEUE_REMOVE" -> true;
+                         "QUEUE_REMOVE",
+                         "QUEUE_NEXT" -> true;
 
                     default -> false;
                 };
@@ -241,7 +205,7 @@ public class MusicWebSocketController {
         switch (type) {
 
             case "JOIN" ->
-                    handleJoin(message);
+                    handleJoin(message, user);
 
             case "LEAVE" ->
                     handleLeave(message);
@@ -337,7 +301,7 @@ public class MusicWebSocketController {
     // =========================================================
 
     private void handleJoin(
-            MusicMessage message) {
+            MusicMessage message, User user) {
 
         String roomCode =
                 message.getRoomCode();
@@ -348,11 +312,6 @@ public class MusicWebSocketController {
         Room room =
                 roomRepository
                         .findByRoomCode(roomCode)
-                        .orElse(null);
-
-        User user =
-                userRepository
-                        .findByUsername(username)
                         .orElse(null);
 
         if (room == null ||

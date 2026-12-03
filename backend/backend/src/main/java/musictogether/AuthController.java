@@ -1,6 +1,8 @@
 package musictogether;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -28,19 +30,22 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public User register(
-            @RequestBody User user
-    ) {
-
-        String hashedPassword =
-                passwordEncoder.encode(
-                        user.getPassword()
-                );
-
-        user.setPassword(hashedPassword);
-
-        return userRepository.save(user);
+    public User register(@RequestBody RegisterRequest request) {
+        if (request.username() == null || request.username().isBlank() ||
+                request.email() == null || request.email().isBlank() ||
+                request.password() == null || request.password().isBlank() ||
+                request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid registration details");
+        }
+        String username = request.username().trim();
+        String email = request.email().trim();
+        if (userRepository.findByUsername(username).isPresent() || userRepository.findByEmail(email).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username or email already exists");
+        }
+        return userRepository.save(new User(username, email, passwordEncoder.encode(request.password())));
     }
+
+    public record RegisterRequest(String username, String email, String password) {}
 
     @PostMapping("/login")
     public LoginResponse login(
