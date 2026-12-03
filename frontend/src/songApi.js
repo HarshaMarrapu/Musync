@@ -1,4 +1,4 @@
-const API_BASE = "http://localhost:8080";
+import { API_BASE } from "./musicConfig";
 
 export async function getSongs(token, search = "") {
   const params = new URLSearchParams();

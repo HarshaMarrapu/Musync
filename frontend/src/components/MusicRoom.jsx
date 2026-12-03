@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Client } from "@stomp/stompjs";
-import { API_BASE, resolveAudioUrl, EMPTY_SONG } from "../musicConfig";
+import { API_BASE, WS_URL, resolveAudioUrl, EMPTY_SONG } from "../musicConfig";
 import { APP_CSS } from "../appStyles";
 import CoverArt from "./CoverArt";
 
@@ -859,7 +859,7 @@ useEffect(() => {
   useEffect(() => {
     const client = new Client({
       brokerURL:
-        "ws://localhost:8080/ws",
+        WS_URL,
 
       connectHeaders: {
         Authorization: `Bearer ${token}`,
