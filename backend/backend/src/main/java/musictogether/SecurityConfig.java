@@ -29,14 +29,13 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http
-                .cors(Customizer.withDefaults())
-    ) throws Exception {
+public SecurityFilterChain securityFilterChain(
+        HttpSecurity http
+) throws Exception {
 
-        http
-                // JWT API -> no CSRF token needed
-                .csrf(csrf -> csrf.disable())
+    http
+        .cors(Customizer.withDefaults())
+        .csrf(csrf -> csrf.disable())
 
                 // Do not create HTTP sessions
                 .sessionManagement(session ->
