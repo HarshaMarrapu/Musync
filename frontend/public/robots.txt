@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://musyncroom.vercel.app/sitemap.xml
