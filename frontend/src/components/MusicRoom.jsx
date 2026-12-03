@@ -3,6 +3,7 @@ import { Client } from "@stomp/stompjs";
 import { API_BASE, WS_URL, resolveAudioUrl, EMPTY_SONG } from "../musicConfig";
 import { APP_CSS } from "../appStyles";
 import CoverArt from "./CoverArt";
+import BottomPlayerBar from "./BottomPlayerBar";
 
 function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const audioRef = useRef(null);
@@ -2373,20 +2374,28 @@ useEffect(() => {
           <div><strong>{displaySong.title}</strong><span>{displaySong.artist}</span></div>
           <button className={likedIds.includes(displaySong.id) ? "bottom-like liked" : "bottom-like"} onClick={() => toggleLiked(displaySong.id)}>♥</button>
         </div>
-        <div className="bottom-controls">
-          <div className="bottom-buttons">
-            <button className={shuffleOn ? "active-control" : ""} onClick={() => { const next = !shuffleOn; setShuffleOn(next); showNotice(next ? "Shuffle on" : "Shuffle off"); }} aria-label="Shuffle">⌘</button>
-            <button onClick={() => changeSong(-1)} aria-label="Previous">↶</button>
-            <button className="bottom-play" onClick={isPlaying ? pauseSong : playSong}>{isPlaying ? "Ⅱ" : "▶"}</button>
-            <button onClick={() => changeSong(1)} aria-label="Next">↷</button>
-            <button className={repeatMode !== "off" ? "active-control" : ""} onClick={() => { const next = repeatMode === "off" ? "one" : repeatMode === "one" ? "all" : "off"; setRepeatMode(next); showNotice(next === "off" ? "Repeat off" : next === "one" ? "Repeat one" : "Repeat all"); }} aria-label="Repeat">↻</button>
-          </div>
-          <div className="bottom-progress">
-            <span>{formatTime(elapsed)}</span>
-            <input type="range" min="0" max={displaySong.duration} value={elapsed} style={{ "--range-progress": progress + "%" }} onChange={handleSeek} />
-            <span>{formatTime(displaySong.duration)}</span>
-          </div>
-        </div>
+        <BottomPlayerBar
+          currentTime={elapsed}
+          duration={displaySong.duration}
+          isPlaying={isPlaying}
+          isAdmin={isAdmin}
+          shuffleOn={shuffleOn}
+          repeatMode={repeatMode}
+          onPlayPause={isPlaying ? pauseSong : playSong}
+          onPrev={() => changeSong(-1)}
+          onNext={() => changeSong(1)}
+          onShuffle={() => {
+            const next = !shuffleOn;
+            setShuffleOn(next);
+            showNotice(next ? "Shuffle on" : "Shuffle off");
+          }}
+          onRepeat={() => {
+            const next = repeatMode === "off" ? "one" : repeatMode === "one" ? "all" : "off";
+            setRepeatMode(next);
+            showNotice(next === "off" ? "Repeat off" : next === "one" ? "Repeat one" : "Repeat all");
+          }}
+          onSeek={handleSeek}
+        />
         <div className="bottom-tools">
           <button title="Queue" onClick={() => scrollToSection("queue-panel", "room")}>≋</button>
           <button title="Connect to a device" onClick={() => showNotice("Device connection is not configured yet.")}>▣</button>

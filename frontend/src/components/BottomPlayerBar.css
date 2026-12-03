@@ -1,0 +1,57 @@
+/* Only the bottom player is restyled; the room retains its existing theme. */
+.music-app .bottom-player {
+  background: #090909;
+  border-top-color: #252525;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 1.9fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.music-app .premium-player-controls { min-width: 0; gap: 8px; }
+.music-app .premium-player-controls .bottom-buttons { display: flex; justify-content: center; gap: 20px; }
+.music-app .premium-player-controls .bottom-buttons button {
+  position: relative; display: grid; place-items: center; padding: 0; width: 28px; height: 28px;
+  color: #b3b3b3; background: transparent; border: 0; border-radius: 50%;
+}
+.music-app .premium-player-controls .bottom-buttons button svg { width: 22px; height: 22px; }
+.music-app .premium-player-controls .bottom-buttons button:hover:not(:disabled) { color: #fff; }
+.music-app .premium-player-controls .bottom-buttons button.active-control { color: #1ed760 !important; }
+.music-app .premium-player-controls .bottom-buttons button.active-control::after {
+  content: ""; position: absolute; bottom: -4px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: currentColor;
+}
+.music-app .premium-player-controls .bottom-buttons .bottom-play { width: 40px; height: 40px; background: #fff; color: #080808; }
+.music-app .premium-player-controls .bottom-buttons .bottom-play:hover:not(:disabled) { background: #e6e6e6; color: #080808; }
+.music-app .premium-player-controls .bottom-buttons button:disabled { cursor: default; opacity: .55; }
+.music-app .premium-player-controls .repeat-one { position: absolute; top: 9px; left: 11px; font-size: 9px; line-height: 10px; font-weight: 700; background: #090909; }
+.music-app .premium-player-controls .bottom-progress {
+  width: min(100%, 660px); grid-template-columns: 42px minmax(0, 1fr) 42px; gap: 9px; font-size: 12px; color: #b3b3b3; font-variant-numeric: tabular-nums;
+}
+.music-app .premium-player-controls .bottom-progress input {
+  width: 100%; min-width: 0; height: 4px; margin: 0; appearance: none; border-radius: 10px;
+  background: linear-gradient(to right, #fff 0%, #fff var(--player-progress, 0%), #535353 var(--player-progress, 0%), #535353 100%);
+  accent-color: #fff;
+}
+.music-app .premium-player-controls .bottom-progress input:hover:not(:disabled) {
+  background: linear-gradient(to right, #1ed760 0%, #1ed760 var(--player-progress, 0%), #535353 var(--player-progress, 0%), #535353 100%);
+}
+.music-app .premium-player-controls .bottom-progress input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; background: #fff; border-radius: 50%; opacity: 0; }
+.music-app .premium-player-controls .bottom-progress input::-moz-range-thumb { width: 12px; height: 12px; background: #fff; border: 0; border-radius: 50%; opacity: 0; }
+.music-app .premium-player-controls .bottom-progress input:hover:not(:disabled)::-webkit-slider-thumb,
+.music-app .premium-player-controls .bottom-progress input:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.music-app .premium-player-controls .bottom-progress input:hover:not(:disabled)::-moz-range-thumb,
+.music-app .premium-player-controls .bottom-progress input:focus-visible::-moz-range-thumb { opacity: 1; }
+.music-app .premium-player-controls .bottom-progress input:disabled { cursor: default; }
+.music-app .premium-player-controls button:focus-visible,
+.music-app .premium-player-controls input:focus-visible { outline: 2px solid #1ed760; outline-offset: 4px; }
+@media (max-width: 780px) {
+  .music-app { padding-bottom: 132px !important; }
+  .music-app .bottom-player { height: 132px; grid-template-columns: minmax(0, 1fr); grid-template-rows: 34px 44px 24px; gap: 4px; padding: 8px 14px; }
+  .music-app .bottom-player .bottom-song { grid-column: 1; grid-row: 1; }
+  .music-app .bottom-player .bottom-cover { width: 34px; flex-shrink: 0; }
+  .music-app .premium-player-controls { display: contents; }
+  .music-app .premium-player-controls .bottom-buttons { grid-column: 1; grid-row: 2; gap: 18px; justify-self: center; }
+  .music-app .premium-player-controls .bottom-buttons button:not(.bottom-play) { display: grid; }
+  .music-app .premium-player-controls .bottom-progress { grid-column: 1; grid-row: 3; display: grid; width: 100%; }
+  .music-app .premium-player-controls .bottom-progress input:not(:disabled)::-webkit-slider-thumb { opacity: 1; }
+  .music-app .premium-player-controls .bottom-progress input:not(:disabled)::-moz-range-thumb { opacity: 1; }
+  .music-app .bottom-player .bottom-tools { display: none; }
+  .music-app .toast, .music-app .sync-recovery { bottom: 144px; }
+}
