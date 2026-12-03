@@ -3084,6 +3084,67 @@ const APP_CSS = `
   .member-menu button:hover { background: #302f29; }
   .member-menu .danger { color: #efaaa0; }
   .sync-recovery { position: fixed; right: 20px; bottom: 104px; z-index: 31; border: 1px solid #605641; border-radius: 7px; padding: 9px 12px; cursor: pointer; background: var(--accent); color: #2a2116; font-size: 11px; font-weight: 800; }
+
+  /* Musync UI refresh: visual styles only. */
+  html { background: #11110f; }
+  #root { border: 0; text-align: left; max-width: none; }
+  .entry-page, .music-app { width: 100%; }
+  .entry-page { min-height: 100svh; }
+  .field-label { font-size: 13px; }
+  .entry-copy { font-size: 15px; }
+  .primary-cta, .join-button { font-size: 14px; }
+  .header-search input, .nav-item, .collection-item { font-size: 13px; }
+  .header-search { border-radius: 12px; }
+  .nav-item { min-height: 40px; border-radius: 9px; }
+  .nav-item.active { box-shadow: inset 3px 0 var(--accent); }
+  .side-heading, .playlist-label, .rail-eyebrow { font-size: 10px; color: #aaa69b; }
+  .room-summary strong, .song-title-cell strong, .bottom-song strong { font-size: 13px; }
+  .song-title-cell small, .album-cell, .time-cell, .bottom-song span { font-size: 12px; color: #b6b1a5; }
+  .section-heading h2 { font-size: 23px; }
+  .recommendation-card { border-radius: 12px; border-color: var(--line); padding: 11px; }
+  .recommendation-card strong { font-size: 13px; }
+  .recommendation-card > span { font-size: 11px; color: #b6b1a5; }
+  .recommendation-card:focus-visible .quick-play { opacity: 1; transform: none; }
+  .song-row { min-height: 64px; }
+  .table-header { min-height: 36px; font-size: 10px; color: #b0aba0; }
+  .queue-action { min-height: 32px; border-radius: 7px; }
+  .panel-header { font-size: 11px; color: #d0cabe; }
+  .now-track-info h3 { font-size: 15px; }
+  .now-track-info p, .person-row small, .queue-row small, .empty-queue { font-size: 11px; color: #b6b1a5; }
+  .person-row strong, .queue-row strong, .chat-message strong { font-size: 12px; }
+  .chat-message p { font-size: 13px; overflow-wrap: anywhere; padding: 8px 10px; }
+  .chat-message small { font-size: 10px; color: #b6b1a5; }
+  .chat-compose input { height: 40px; font-size: 13px; }
+  .chat-compose button { width: 40px; }
+  .bottom-buttons .bottom-play, .mini-controls .mini-play { width: 40px; height: 40px; }
+  .bottom-progress, .mini-progress { font-size: 10px; color: #b6b1a5; }
+  input[type="range"] { height: 5px; }
+  input[type="range"]::-webkit-slider-thumb { width: 14px; height: 14px; }
+  input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; }
+  .toast { font-size: 13px; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #f4ce90; outline-offset: 3px; }
+  @media (min-width: 781px) and (max-width: 1150px) {
+    .right-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 780px) {
+    .music-app { padding-bottom: 108px; }
+    .mobile-tabs button { font-size: 12px; }
+    .header-search { min-width: 0; }
+    .bottom-player { height: 108px; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 55px 25px; gap: 4px 8px; padding: 8px 12px; }
+    .bottom-progress { display: grid; grid-column: 1 / -1; grid-row: 2; width: 100%; }
+    .bottom-buttons { grid-row: 1; }
+    .bottom-song { grid-row: 1; }
+    .song-row { grid-template-columns: 28px minmax(0,1fr) 42px; }
+    .hero-actions .round-control { min-width: 36px; min-height: 36px; }
+    .queue-action { width: 32px; }
+    .chat-compose input, .header-search input { font-size: 16px; }
+    .toast, .sync-recovery { bottom: 120px; }
+    .workspace, .workspace.show-library .left-rail, .workspace.show-room .right-panel { min-height: calc(100svh - 209px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .music-app *, .entry-page * { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+
 `;
 
 export default App;
