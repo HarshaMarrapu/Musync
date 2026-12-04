@@ -12,6 +12,7 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const playbackAnchorRef = useRef(null);
   const playbackVersionRef = useRef(0);
   const lastDriftSeekRef = useRef(-Infinity);
+  const lastRoomSyncRef = useRef(-Infinity);
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const metadataHandlerRef = useRef(null);
   const clockRef = useRef(null);
@@ -1513,6 +1514,35 @@ useEffect(() => {
     }
   };
 
+  // Reuse the authenticated, admin-only PLAY broadcast. V1 schedules it
+  // one second ahead on the server; project the existing timeline forward
+  // so already-playing listeners do not deliberately rewind by that second.
+  const syncPerfect = () => {
+    if (!isAdmin || !clientRef.current?.connected) return;
+    const audio = audioRef.current;
+    const anchor = playbackAnchorRef.current;
+    const song = currentSongRef.current;
+    if (!audio || !anchor || !song || !roomPlaying) {
+      showNotice("Start a room song before using SyncPerfect.");
+      return;
+    }
+    const now = performance.now();
+    if (now - lastRoomSyncRef.current < 2500) {
+      showNotice("A room synchronization was just requested.");
+      return;
+    }
+    const position = Math.max(0, anchor.position +
+      Math.max(0, serverNow() + 1000 - anchor.startAt) / 1000);
+    if (!Number.isFinite(position)) return;
+    if (Number.isFinite(audio.duration) && position >= audio.duration - 0.25) {
+      showNotice("This song is ending. Try SyncPerfect on the next song.");
+      return;
+    }
+    lastRoomSyncRef.current = now;
+    sendMusicMessage("PLAY", song, position);
+    showNotice("Room synchronization requested. If audio is blocked, tap to play on that device.");
+  };
+
   const formatTime =
     (seconds) => {
       if (
@@ -1799,6 +1829,15 @@ useEffect(() => {
                       )}
                     </div>
                   </div>
+                  {isAdmin && <button type="button" onClick={syncPerfect}
+                    disabled={!connected || !roomPlaying || !currentSong}
+                    title="Resynchronize the current song across this room"
+                    style={{ marginTop: 12, padding: "10px 18px", borderRadius: 22,
+                      background: "#e8b66a", color: "#161616", fontWeight: 700,
+                      border: 0, fontSize: 14, opacity: connected && roomPlaying && currentSong ? 1 : 0.5,
+                      cursor: connected && roomPlaying && currentSong ? "pointer" : "default" }}>
+                    ⟳ SyncPerfect
+                  </button>}
                 </div>
               </div>
             </div>
