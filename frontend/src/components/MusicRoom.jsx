@@ -5,6 +5,57 @@ import { APP_CSS } from "../appStyles";
 import CoverArt from "./CoverArt";
 import BottomPlayerBar from "./BottomPlayerBar";
 
+// Read diagnostics only while the panel is open, without re-rendering the room.
+function SyncDiagnostics({ read, offsetRef, applyOffset, isAdmin }) {
+  const [open, setOpen] = useState(false);
+  const [stats, setStats] = useState(null);
+  const [offset, setOffset] = useState(offsetRef.current);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const tick = () => setStats(read());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  const change = (value) => {
+    setOffset(value);
+    setMessage("");
+  };
+  const apply = (value) => {
+    change(value);
+    setMessage(applyOffset(value));
+  };
+  const signed = (n) => `${n > 0 ? "+" : ""}${n} ms`;
+  return (
+    <details onToggle={e => setOpen(e.currentTarget.open)}
+      style={{ marginTop: 12, maxWidth: 350, background: "rgba(0,0,0,.28)", borderRadius: 12, padding: 12, fontSize: 13 }}>
+      <summary style={{ cursor: "pointer", fontWeight: 700 }}>SyncPerfect · Device timing</summary>
+      {open && <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+        <span>Audio: {stats?.status ?? "Checking…"}</span>
+        <span>Server clock: {stats?.rtt == null ? "Not measured" : `${stats.rtt} ms RTT${stats.stale ? " · stale" : ""}`}</span>
+        <span>Room timeline error: {stats?.roomDrift == null ? "Unavailable" : signed(stats.roomDrift)}</span>
+        <span>Adjusted target error: {stats?.targetDrift == null ? "Unavailable" : signed(stats.targetDrift)}</span>
+        <small>Positive error means this device is behind. This measures media time, not speaker output.</small>
+        {isAdmin ? <small>Host is the reference. Adjust timing on a listening device instead.</small> : <>
+          <label>Local timing adjustment: {signed(offset)}
+            <input aria-label="Local timing adjustment" type="range" min={-1000} max={1500} step={25}
+              value={offset} onChange={e => change(Number(e.target.value))} style={{ width: "100%" }} />
+          </label>
+          <small>Positive plays ahead; negative plays behind. Applies only to this device for this room session.</small>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" onClick={() => change(Math.max(-1000, offset - 50))}>−50 ms</button>
+            <button type="button" onClick={() => change(Math.min(1500, offset + 50))}>+50 ms</button>
+            <button type="button" onClick={() => apply(offset)}>Apply</button>
+            <button type="button" onClick={() => apply(0)}>Reset</button>
+          </div>
+          {message && <small role="status">{message}</small>}
+        </>}
+      </div>}
+    </details>
+  );
+}
+
 function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const audioRef = useRef(null);
   const clientRef = useRef(null);
@@ -13,6 +64,7 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const playbackVersionRef = useRef(0);
   const lastDriftSeekRef = useRef(-Infinity);
   const lastRoomSyncRef = useRef(-Infinity);
+  const localOffsetRef = useRef(0);
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const metadataHandlerRef = useRef(null);
   const clockRef = useRef(null);
@@ -86,6 +138,9 @@ const [songSearchError, setSongSearchError] = useState("");
    * Current user's role.
    */
   const isAdmin = myRole === "ADMIN" || currentMember?.role === "ADMIN";
+  useEffect(() => {
+    if (isAdmin) localOffsetRef.current = 0;
+  }, [isAdmin]);
 
   /*
    * Song library filtered by the search box.
@@ -241,9 +296,47 @@ const [songSearchError, setSongSearchError] = useState("");
       : Date.now();
   };
 
-  const expectedPosition = (anchor, audio) => {
-    const target = Math.max(0, anchor.position + Math.max(0, serverNow() - anchor.startAt) / 1000);
+  const expectedPosition = (anchor, audio, offset = localOffsetRef.current) => {
+    const target = Math.max(0, anchor.position + Math.max(0, serverNow() - anchor.startAt) / 1000 + offset / 1000);
     return Number.isFinite(audio.duration) ? Math.min(target, audio.duration) : target;
+  };
+
+  const readSyncStats = () => {
+    const audio = audioRef.current;
+    const anchor = playbackAnchorRef.current;
+    const clock = clockRef.current;
+    const stale = !!clock && performance.now() - clock.measuredAt > 45000;
+    const valid = audio && anchor && clock && !stale && audio.src === anchor.src &&
+      serverNow() >= anchor.startAt && !audio.paused && !audio.ended && !audio.seeking && audio.readyState >= 3;
+    return {
+      status: !audio ? "Not loaded" : audio.error ? "Audio error" : audio.ended ? "Ended" :
+        audio.seeking ? "Seeking" : audio.paused ? "Paused / tap to play" : audio.readyState < 3 ? "Buffering" : "Playing",
+      rtt: clock ? Math.round(clock.rtt) : null,
+      stale,
+      roomDrift: valid ? Math.round((expectedPosition(anchor, audio, 0) - audio.currentTime) * 1000) : null,
+      targetDrift: valid ? Math.round((expectedPosition(anchor, audio) - audio.currentTime) * 1000) : null,
+    };
+  };
+
+  const applyLocalOffset = (value) => {
+    if (isAdmin || !Number.isFinite(value)) return "Host timing is fixed.";
+    localOffsetRef.current = Math.max(-1000, Math.min(1500, value));
+    const audio = audioRef.current;
+    const anchor = playbackAnchorRef.current;
+    if (!audio || !anchor || audio.src !== anchor.src || audio.paused || audio.ended ||
+        audio.seeking || audio.readyState < 3 || serverNow() < anchor.startAt) {
+      return "Saved. Applies during synchronized playback.";
+    }
+    const target = expectedPosition(anchor, audio);
+    if (Number.isFinite(audio.duration) && target >= audio.duration - 0.25) return "Saved for the next song.";
+    try {
+      audio.playbackRate = 1;
+      lastDriftSeekRef.current = performance.now();
+      if (Math.abs(target - audio.currentTime) > 0.015) audio.currentTime = target;
+      return "Applied to this device only.";
+    } catch {
+      return "Saved. Will apply when playback is ready.";
+    }
   };
 
   const clearScheduledPlayback = () => {
@@ -1838,6 +1931,8 @@ useEffect(() => {
                       cursor: connected && roomPlaying && currentSong ? "pointer" : "default" }}>
                     ⟳ SyncPerfect
                   </button>}
+                  {roomPlaying && <SyncDiagnostics read={readSyncStats} offsetRef={localOffsetRef}
+                    applyOffset={applyLocalOffset} isAdmin={isAdmin} />}
                 </div>
               </div>
             </div>
