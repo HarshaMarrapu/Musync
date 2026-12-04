@@ -219,12 +219,6 @@ public class MusicWebSocketController {
             case "JOIN" ->
                     handleJoin(message, user);
 
-            case "STATE_REQUEST" -> {
-                if (message.getClientId() != null && !message.getClientId().isBlank()) {
-                    sendRoomStateToJoiningClient(message);
-                }
-            }
-
             case "LEAVE" ->
                     handleLeave(message);
 
@@ -480,7 +474,7 @@ public class MusicWebSocketController {
 
         long startAt =
                 System.currentTimeMillis()
-                        + 2000;
+                        + 1000;
 
         state.setSong(
                 message.getSong()
@@ -642,7 +636,7 @@ public class MusicWebSocketController {
 
         long startAt =
                 System.currentTimeMillis()
-                        + 2000;
+                        + 1000;
 
         state.setSong(
                 message.getSong()
@@ -800,7 +794,7 @@ public class MusicWebSocketController {
 
         long startAt =
                 System.currentTimeMillis()
-                        + 2000;
+                        + 1000;
 
         state.setSong(
                 nextSong

@@ -14,12 +14,6 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const metadataHandlerRef = useRef(null);
   const clockRef = useRef(null);
   const clockPingRef = useRef(null);
-  const refreshClockRef = useRef(false);
-  const advanceRef = useRef(0);
-  const [advanceMs, setAdvanceMs] = useState(0);
-  const [keepAwake, setKeepAwake] = useState(false);
-  const [wakeStatus, setWakeStatus] = useState("");
-  const [showSyncSettings, setShowSyncSettings] = useState(false);
   const shuffleRef = useRef(false);
   const repeatRef = useRef("off");
   const clientIdRef = useRef(crypto.randomUUID());
@@ -339,9 +333,8 @@ useEffect(() => {
       : Date.now();
   };
 
-  const roomPosition = (anchor) => anchor.position + Math.max(0, serverNow() - anchor.startAt) / 1000;
   const expectedPosition = (anchor, audio) => {
-    const target = Math.max(0, roomPosition(anchor) + advanceRef.current / 1000);
+    const target = Math.max(0, anchor.position + Math.max(0, serverNow() - anchor.startAt) / 1000);
     return Number.isFinite(audio.duration) ? Math.min(target, audio.duration) : target;
   };
 
@@ -373,10 +366,10 @@ useEffect(() => {
       return;
     }
     const drift = target - audio.currentTime;
-    if (Math.abs(drift) > 0.30) {
+    if (Math.abs(drift) > 0.45) {
       audio.playbackRate = 1;
       audio.currentTime = target;
-    } else if (Math.abs(drift) > 0.060) {
+    } else if (Math.abs(drift) > 0.055) {
       audio.playbackRate = 1 + Math.max(-0.04, Math.min(0.04, drift * 0.18));
     } else {
       audio.playbackRate = 1;
@@ -908,29 +901,12 @@ useEffect(() => {
       });
     };
 
-    const refreshRoom = () => {
-      if (document.visibilityState !== "visible" || !client.connected) return;
-      // The clock sample can become stale across OS sleep.
-      refreshClockRef.current = true;
-      pingClock();
-      client.publish({
-        destination: "/app/music",
-        headers: { Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ type: "STATE_REQUEST", roomCode: room.roomCode,
-          clientId: clientIdRef.current }),
-      });
-    };
-    document.addEventListener("visibilitychange", refreshRoom);
-    window.addEventListener("online", refreshRoom);
-    window.addEventListener("pageshow", refreshRoom);
-
     client.onConnect = () => {
       console.log(
         "WebSocket connected"
       );
 
       setConnected(true);
-      refreshClockRef.current = true;
       setError("");
 
       /*
@@ -952,8 +928,7 @@ useEffect(() => {
               const serverTime = Number(musicMessage.startAt);
               const previous = clockRef.current;
               if (serverTime > 0 && rtt >= 0 && rtt < 2500 &&
-                  (!previous || refreshClockRef.current || rtt <= previous.rtt * 1.25 || measuredAt - previous.measuredAt > 45000)) {
-                refreshClockRef.current = false;
+                  (!previous || rtt <= previous.rtt * 1.25 || measuredAt - previous.measuredAt > 45000)) {
                 clockRef.current = { serverTime: serverTime + rtt / 2, measuredAt, rtt };
                 correctDrift();
               }
@@ -1118,13 +1093,7 @@ useEffect(() => {
               const shouldPlay = type === "PLAY" || type === "NEXT" || type === "PREVIOUS" ||
                 (type === "ROOM_STATE" && musicMessage.action === "PLAY") ||
                 (type === "SEEK" && startAt > 0);
-              const audio = audioRef.current;
-              const anchor = playbackAnchorRef.current;
-              if (type === "ROOM_STATE" && shouldPlay && anchor && audio && !audio.paused && !audio.ended &&
-                  anchor.startAt === startAt && anchor.position === position &&
-                  currentSongRef.current?.title === incomingSong.title) {
-                correctDrift();
-              } else if (shouldPlay) schedulePlayback(incomingSong, position, startAt);
+              if (shouldPlay) schedulePlayback(incomingSong, position, startAt);
               else loadSong(incomingSong, type === "SONG_CHANGE" ? 0 : position);
               return;
             }
@@ -1202,9 +1171,6 @@ useEffect(() => {
     client.activate();
 
     return () => {
-      document.removeEventListener("visibilitychange", refreshRoom);
-      window.removeEventListener("online", refreshRoom);
-      window.removeEventListener("pageshow", refreshRoom);
       stopClock();
       clearScheduledPlayback();
 
@@ -1332,13 +1298,17 @@ useEffect(() => {
       return;
     }
 
-    const anchor = playbackAnchorRef.current;
-    const position = anchor ? roomPosition(anchor) : audio.currentTime;
     clearScheduledPlayback();
+
     audio.pause();
-    audio.currentTime = Number.isFinite(audio.duration) ? Math.min(position, audio.duration) : position;
+
     setIsPlaying(false);
-    sendMusicMessage("PAUSE", currentSong, position);
+
+    sendMusicMessage(
+      "PAUSE",
+      currentSong,
+      audio.currentTime
+    );
   };
 
   /*
@@ -1538,14 +1508,6 @@ useEffect(() => {
 
   const handlePause = () => {
     setIsPlaying(false);
-    const anchor = playbackAnchorRef.current;
-    if (anchor && audio.src === anchor.src && !audio.ended && serverNow() >= anchor.startAt) {
-      setNeedsSync(true);
-    }
-  };
-  const handlePlaying = () => {
-    setNeedsSync(false);
-    correctDrift();
   };
 
   audio.addEventListener("timeupdate", updateTime);
@@ -1554,7 +1516,7 @@ useEffect(() => {
   audio.addEventListener("loadeddata", updateDuration);
   audio.addEventListener("play", handlePlay);
   audio.addEventListener("pause", handlePause);
-  audio.addEventListener("playing", handlePlaying);
+  audio.addEventListener("playing", correctDrift);
   audio.addEventListener("seeked", correctDrift);
   document.addEventListener("visibilitychange", correctDrift);
   const correctionTimer = window.setInterval(correctDrift, 400);
@@ -1570,7 +1532,7 @@ useEffect(() => {
     audio.removeEventListener("loadeddata", updateDuration);
     audio.removeEventListener("play", handlePlay);
     audio.removeEventListener("pause", handlePause);
-    audio.removeEventListener("playing", handlePlaying);
+    audio.removeEventListener("playing", correctDrift);
     audio.removeEventListener("seeked", correctDrift);
     document.removeEventListener("visibilitychange", correctDrift);
     window.clearInterval(correctionTimer);
@@ -1607,39 +1569,6 @@ useEffect(() => {
         setNeedsSync(true);
       }
     };
-
-  useEffect(() => {
-    if (!keepAwake) { setWakeStatus(""); return; }
-    if (!navigator.wakeLock?.request) {
-      setWakeStatus("Not supported on this browser. Keep the screen on manually.");
-      return;
-    }
-    let lock = null;
-    let pending = false;
-    let disposed = false;
-    const acquire = async () => {
-      if (disposed || pending || (lock && !lock.released) || document.visibilityState !== "visible") return;
-      pending = true;
-      try {
-        const next = await navigator.wakeLock.request("screen");
-        if (disposed) { await next.release(); return; }
-        lock = next;
-        setWakeStatus("Screen awake");
-        next.addEventListener("release", () => {
-          if (!disposed && lock === next) { lock = null; setWakeStatus("Screen lock released; returns when visible if supported."); }
-        });
-      } catch {
-        if (!disposed) setWakeStatus("Screen wake lock unavailable. Keep screen on manually.");
-      } finally { pending = false; }
-    };
-    acquire();
-    document.addEventListener("visibilitychange", acquire);
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", acquire);
-      if (lock && !lock.released) lock.release().catch(() => {});
-    };
-  }, [keepAwake]);
 
   const formatTime =
     (seconds) => {
@@ -1891,23 +1820,6 @@ useEffect(() => {
               <div className="hero-topline">
                 <span className="live-indicator"><i /> LIVE LISTENING</span>
                 <span>{members.length} friends in this room</span>
-              </div>
-              <div style={{ margin: "8px 0", display: "grid", gap: 6 }}>
-                <button type="button" onClick={() => setShowSyncSettings(v => !v)} aria-expanded={showSyncSettings}
-                  style={{ justifySelf: "start", background: "#ffffff15", color: "inherit", border: "1px solid #ffffff30", borderRadius: 8, padding: "7px 12px", cursor: "pointer" }}>
-                  Mobile sync settings
-                </button>
-                {showSyncSettings && <div style={{ display: "grid", gap: 8, padding: 10, borderRadius: 8, background: "#0008", fontSize: 13 }}>
-                  <label><input type="checkbox" checked={keepAwake} onChange={e => setKeepAwake(e.target.checked)} /> Keep screen awake</label>
-                  {wakeStatus && <span role="status">{wakeStatus}</span>}
-                  <label>Local audio advance: {advanceMs} ms
-                    <input style={{ display: "block", width: "100%" }} type="range" min="0" max="1500" step="50" value={advanceMs}
-                      onChange={e => { const value = Number(e.target.value); advanceRef.current = value; setAdvanceMs(value); correctDrift(); }} />
-                  </label>
-                  <span>Only on the phone whose sound is late. Start at 0 and increase gradually. Does not change the room clock.</span>
-                  <button type="button" onClick={() => { advanceRef.current = 0; setAdvanceMs(0); correctDrift(); }}>Reset audio advance</button>
-                  {needsSync && <button type="button" onClick={syncAndPlay}>Sync &amp; Play</button>}
-                </div>}
               </div>
               <div className="hero-details">
                 <CoverArt song={displaySong} className="hero-cover" />
