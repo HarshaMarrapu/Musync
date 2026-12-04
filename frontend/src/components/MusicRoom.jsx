@@ -9,6 +9,11 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const audioRef = useRef(null);
   const clientRef = useRef(null);
   const syncTimeoutRef = useRef(null);
+  const playbackAnchorRef = useRef(null);
+  const playbackVersionRef = useRef(0);
+  const metadataHandlerRef = useRef(null);
+  const clockRef = useRef(null);
+  const clockPingRef = useRef(null);
   const shuffleRef = useRef(false);
   const repeatRef = useRef("off");
   const clientIdRef = useRef(crypto.randomUUID());
@@ -320,10 +325,54 @@ useEffect(() => {
   const findSong = (title) =>
     songsRef.current.find((song) => song.title === title);
 
+  // A monotonic, server-aligned clock avoids phone/laptop wall-clock differences.
+  const serverNow = () => {
+    const sample = clockRef.current;
+    return sample
+      ? sample.serverTime + (performance.now() - sample.measuredAt)
+      : Date.now();
+  };
+
+  const expectedPosition = (anchor, audio) => {
+    const target = Math.max(0, anchor.position + Math.max(0, serverNow() - anchor.startAt) / 1000);
+    return Number.isFinite(audio.duration) ? Math.min(target, audio.duration) : target;
+  };
+
   const clearScheduledPlayback = () => {
-    if (syncTimeoutRef.current) {
+    playbackVersionRef.current += 1;
+    playbackAnchorRef.current = null;
+    if (syncTimeoutRef.current !== null) {
       window.clearTimeout(syncTimeoutRef.current);
       syncTimeoutRef.current = null;
+    }
+    const audio = audioRef.current;
+    if (audio && metadataHandlerRef.current) {
+      audio.removeEventListener("loadedmetadata", metadataHandlerRef.current);
+    }
+    metadataHandlerRef.current = null;
+    if (audio) audio.playbackRate = 1;
+  };
+
+  // Correct clock drift and buffering delays without continuously seeking.
+  const correctDrift = () => {
+    const audio = audioRef.current;
+    const anchor = playbackAnchorRef.current;
+    if (!audio || !anchor || audio.paused || audio.ended || audio.seeking ||
+        audio.readyState < 3 || serverNow() < anchor.startAt ||
+        audio.src !== anchor.src) return;
+    const target = expectedPosition(anchor, audio);
+    if (Number.isFinite(audio.duration) && target >= audio.duration - 0.1) {
+      audio.playbackRate = 1;
+      return;
+    }
+    const drift = target - audio.currentTime;
+    if (Math.abs(drift) > 0.45) {
+      audio.playbackRate = 1;
+      audio.currentTime = target;
+    } else if (Math.abs(drift) > 0.055) {
+      audio.playbackRate = 1 + Math.max(-0.04, Math.min(0.04, drift * 0.18));
+    } else {
+      audio.playbackRate = 1;
     }
   };
 
@@ -575,128 +624,87 @@ useEffect(() => {
   /*
    * Load an audio file.
    */
-  const loadSong = (
-    song,
-    position = 0,
-    shouldPlay = false
-  ) => {
-    const audio = audioRef.current;
-
-    if (!audio || !song) return;
-
-    clearScheduledPlayback();
-
-    currentSongRef.current = song;
-    setCurrentSong(song);
-
-    audio.src = resolveAudioUrl(song.file || song.audioUrl);
-    audio.load();
-
-    const handleLoaded = async () => {
-      audio.removeEventListener(
-        "loadedmetadata",
-        handleLoaded
-      );
-
-      try {
-        audio.currentTime = Math.max(
-          0,
-          Number(position) || 0
-        );
-
-        if (shouldPlay) {
-          await audio.play();
-
-          setIsPlaying(true);
-          setNeedsSync(false);
-        }
-      } catch (err) {
-        console.error("Audio play failed:", err);
-
-        setIsPlaying(false);
-        setNeedsSync(true);
-      }
+  const prepareAudio = (audio, src, version, ready) => {
+    if (audio.src === src && audio.readyState >= 1) {
+      ready();
+      return;
+    }
+    const onMetadata = () => {
+      metadataHandlerRef.current = null;
+      if (version === playbackVersionRef.current) ready();
     };
-
-    audio.addEventListener(
-      "loadedmetadata",
-      handleLoaded
-    );
+    metadataHandlerRef.current = onMetadata;
+    audio.addEventListener("loadedmetadata", onMetadata, { once: true });
+    if (audio.src !== src) {
+      audio.src = src;
+      audio.load();
+    }
   };
 
-  /*
-   * Synchronized playback.
-   */
-  const schedulePlayback = (
-    song,
-    position = 0,
-    startAt = 0
-  ) => {
+  const loadSong = (song, position = 0) => {
     const audio = audioRef.current;
-
     if (!audio || !song) return;
-
     clearScheduledPlayback();
-
+    const version = playbackVersionRef.current;
+    audio.pause();
+    setIsPlaying(false);
+    setNeedsSync(false);
     currentSongRef.current = song;
     setCurrentSong(song);
-    setIsPlaying(false);
+    const src = resolveAudioUrl(song.file || song.audioUrl);
+    if (!src) return;
+    prepareAudio(audio, src, version, () => {
+      const target = Math.max(0, Number(position) || 0);
+      audio.currentTime = Number.isFinite(audio.duration) ? Math.min(target, audio.duration) : target;
+      setCurrentTime(audio.currentTime);
+    });
+  };
 
-    const targetStart =
-      Number(startAt) || Date.now();
-
-    const basePosition = Math.max(
-      0,
-      Number(position) || 0
-    );
-
-    const startPlayback = async () => {
+  // All clients follow the same server timeline, including late joiners.
+  const schedulePlayback = (song, position = 0, startAt = 0) => {
+    const audio = audioRef.current;
+    if (!audio || !song) return;
+    clearScheduledPlayback();
+    const version = playbackVersionRef.current;
+    const src = resolveAudioUrl(song.file || song.audioUrl);
+    if (!src) return;
+    const anchor = {
+      src,
+      position: Math.max(0, Number(position) || 0),
+      startAt: Number(startAt) || serverNow(),
+    };
+    playbackAnchorRef.current = anchor;
+    currentSongRef.current = song;
+    setCurrentSong(song);
+    if (audio.src !== src) {
+      audio.pause();
+      setIsPlaying(false);
+    }
+    const begin = async () => {
       syncTimeoutRef.current = null;
-
-      const currentAudio = audioRef.current;
-
-      if (!currentAudio) return;
-
+      if (version !== playbackVersionRef.current) return;
+      const delay = anchor.startAt - serverNow();
+      if (delay > 5) {
+        syncTimeoutRef.current = window.setTimeout(begin, Math.min(delay, 250));
+        return;
+      }
       try {
-        const elapsed =
-          startAt > 0
-            ? Math.max(
-                0,
-                (Date.now() - targetStart) / 1000
-              )
-            : 0;
-
-        currentAudio.currentTime =
-          Math.max(
-            0,
-            basePosition + elapsed
-          );
-
-        await currentAudio.play();
-
+        audio.currentTime = expectedPosition(anchor, audio);
+        await audio.play();
+        if (version !== playbackVersionRef.current) return;
         setIsPlaying(true);
         setNeedsSync(false);
+        correctDrift();
       } catch (err) {
-        console.error(
-          "Synchronized playback failed:",
-          err
-        );
-
+        if (version !== playbackVersionRef.current) return;
+        console.error("Synchronized playback failed:", err);
         setIsPlaying(false);
         setNeedsSync(true);
       }
     };
-
-    const delay = Math.max(
-      0,
-      targetStart - Date.now()
-    );
-
-    syncTimeoutRef.current =
-      window.setTimeout(
-        startPlayback,
-        delay
-      );
+    prepareAudio(audio, src, version, () => {
+      syncTimeoutRef.current = window.setTimeout(begin, Math.min(250, Math.max(0, anchor.startAt - serverNow())));
+    });
   };
 
   /*
@@ -872,6 +880,26 @@ useEffect(() => {
     });
 
     clientRef.current = client;
+    let clockTimer = null;
+    let initialClockTimer = null;
+    const stopClock = () => {
+      if (clockTimer !== null) window.clearInterval(clockTimer);
+      if (initialClockTimer !== null) window.clearTimeout(initialClockTimer);
+      clockTimer = null;
+      initialClockTimer = null;
+      clockPingRef.current = null;
+    };
+    const pingClock = () => {
+      if (!client.connected) return;
+      const sent = performance.now();
+      clockPingRef.current = sent;
+      client.publish({
+        destination: "/app/music",
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ type: "CLOCK_PING", roomCode: room.roomCode,
+          clientId: clientIdRef.current, position: sent }),
+      });
+    };
 
     client.onConnect = () => {
       console.log(
@@ -890,6 +918,22 @@ useEffect(() => {
           try {
             const musicMessage =
               JSON.parse(message.body);
+
+            if (musicMessage.type === "CLOCK_PONG") {
+              if (musicMessage.targetClientId !== clientIdRef.current ||
+                  musicMessage.position !== clockPingRef.current) return;
+              const measuredAt = performance.now();
+              const rtt = measuredAt - clockPingRef.current;
+              clockPingRef.current = null;
+              const serverTime = Number(musicMessage.startAt);
+              const previous = clockRef.current;
+              if (serverTime > 0 && rtt >= 0 && rtt < 2500 &&
+                  (!previous || rtt <= previous.rtt * 1.25 || measuredAt - previous.measuredAt > 45000)) {
+                clockRef.current = { serverTime: serverTime + rtt / 2, measuredAt, rtt };
+                correctDrift();
+              }
+              return;
+            }
 
             /*
              * CHAT
@@ -1037,383 +1081,20 @@ useEffect(() => {
               return;
             }
 
-            /*
-             * ROOM STATE
-             */
-            if (
-              musicMessage.type ===
-              "ROOM_STATE"
-            ) {
-              if (
-                musicMessage.targetClientId !==
-                clientIdRef.current
-              ) {
-                return;
-              }
-
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              const position =
-                Number(
-                  musicMessage.position
-                ) || 0;
-
-             if (musicMessage.action === "PLAY") {
-  const audio = audioRef.current;
-
-  if (!audio) {
-    return;
-  }
-
-  currentSongRef.current = incomingSong;
-  setCurrentSong(incomingSong);
-  setCurrentTime(position);
-
-  audio.src = resolveAudioUrl(
-    incomingSong.file || incomingSong.audioUrl
-  );
-
-  audio.load();
-
-  const startAt =
-    Number(musicMessage.startAt) || 0;
-
-  const handleRoomStateLoaded = () => {
-    audio.removeEventListener(
-      "loadedmetadata",
-      handleRoomStateLoaded
-    );
-
-    schedulePlayback(
-      incomingSong,
-      position,
-      startAt
-    );
-  };
-
-  audio.addEventListener(
-    "loadedmetadata",
-    handleRoomStateLoaded
-  );
-} else {
-  loadSong(
-    incomingSong,
-    position,
-    false
-  );
-
-  setIsPlaying(false);
-}
-
-              return;
-            }
-
-            /*
-             * PLAY
-             */
-            if (
-              musicMessage.type === "PLAY"
-            ) {
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              const position =
-                Number(
-                  musicMessage.position
-                ) || 0;
-
-              const startAt =
-                Number(
-                  musicMessage.startAt
-                ) || 0;
-
-              const audio =
-                audioRef.current;
-
-              if (!audio) return;
-
-              const expectedSrc =
-                resolveAudioUrl(
-                  incomingSong.file || incomingSong.audioUrl
-                );
-
-              if (
-                audio.src !==
-                expectedSrc
-              ) {
-                audio.src =
-                  resolveAudioUrl(incomingSong.file || incomingSong.audioUrl);
-
-                audio.load();
-
-                audio.addEventListener(
-                  "loadedmetadata",
-                  () => {
-                    schedulePlayback(
-                      incomingSong,
-                      position,
-                      startAt
-                    );
-                  },
-                  { once: true }
-                );
-              } else {
-                schedulePlayback(
-                  incomingSong,
-                  position,
-                  startAt
-                );
-              }
-
-              return;
-            }
-
-            /*
-             * PAUSE
-             */
-            if (
-              musicMessage.type ===
-              "PAUSE"
-            ) {
-              clearScheduledPlayback();
-
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              const audio =
-                audioRef.current;
-
-              if (!audio) return;
-
-              currentSongRef.current =
-                incomingSong;
-
-              setCurrentSong(
-                incomingSong
-              );
-
-              const position =
-                Number(
-                  musicMessage.position
-                ) || 0;
-
-              const expectedSrc =
-                resolveAudioUrl(
-                  incomingSong.file || incomingSong.audioUrl
-                );
-
-              if (
-                audio.src !==
-                expectedSrc
-              ) {
-                audio.src =
-                  resolveAudioUrl(incomingSong.file || incomingSong.audioUrl);
-
-                audio.load();
-
-                audio.addEventListener(
-                  "loadedmetadata",
-                  () => {
-                    audio.currentTime =
-                      position;
-
-                    setCurrentTime(
-                      position
-                    );
-                  },
-                  { once: true }
-                );
-              } else {
-                audio.currentTime =
-                  position;
-
-                setCurrentTime(
-                  position
-                );
-              }
-
-              audio.pause();
-
-              setIsPlaying(false);
-              setNeedsSync(false);
-
-              return;
-            }
-
-            /*
-             * SEEK
-             */
-            if (
-              musicMessage.type ===
-              "SEEK"
-            ) {
-              const audio =
-                audioRef.current;
-
-              if (!audio) return;
-
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              currentSongRef.current =
-                incomingSong;
-
-              setCurrentSong(
-                incomingSong
-              );
-
-              const position =
-                Number(
-                  musicMessage.position
-                ) || 0;
-
-              const expectedSrc =
-                resolveAudioUrl(
-                  incomingSong.file || incomingSong.audioUrl
-                );
-
-              if (
-                audio.src !==
-                expectedSrc
-              ) {
-                audio.src =
-                  resolveAudioUrl(incomingSong.file || incomingSong.audioUrl);
-
-                audio.load();
-
-                audio.addEventListener(
-                  "loadedmetadata",
-                  () => {
-                    audio.currentTime =
-                      position;
-
-                    setCurrentTime(
-                      position
-                    );
-                  },
-                  { once: true }
-                );
-              } else {
-                audio.currentTime =
-                  position;
-
-                setCurrentTime(
-                  position
-                );
-              }
-
-              return;
-            }
-
-            /*
-             * SONG CHANGE
-             */
-            if (
-              musicMessage.type ===
-              "SONG_CHANGE"
-            ) {
-              clearScheduledPlayback();
-
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              loadSong(
-                incomingSong,
-                0,
-                false
-              );
-
-              setCurrentTime(0);
-              setIsPlaying(false);
-
-              return;
-            }
-
-            /*
-             * NEXT / PREVIOUS
-             */
-            if (
-              musicMessage.type ===
-                "NEXT" ||
-              musicMessage.type ===
-                "PREVIOUS"
-            ) {
-              const incomingSong =
-                findSong(
-                  musicMessage.song
-                );
-
-              if (!incomingSong) {
-                return;
-              }
-
-              const startAt =
-                Number(
-                  musicMessage.startAt
-                ) || 0;
-
-              const audio =
-                audioRef.current;
-
-              if (!audio) return;
-
-              currentSongRef.current =
-                incomingSong;
-
-              setCurrentSong(
-                incomingSong
-              );
-
-              setCurrentTime(0);
-
-              audio.src =
-                resolveAudioUrl(incomingSong.file || incomingSong.audioUrl);
-
-              audio.load();
-
-              audio.addEventListener(
-                "loadedmetadata",
-                () => {
-                  schedulePlayback(
-                    incomingSong,
-                    0,
-                    startAt
-                  );
-                },
-                { once: true }
-              );
-
+            if (musicMessage.type === "ROOM_STATE" &&
+                musicMessage.targetClientId !== clientIdRef.current) return;
+
+            const type = musicMessage.type;
+            if (["ROOM_STATE", "PLAY", "PAUSE", "SEEK", "SONG_CHANGE", "NEXT", "PREVIOUS"].includes(type)) {
+              const incomingSong = findSong(musicMessage.song);
+              if (!incomingSong) return;
+              const position = Number(musicMessage.position) || 0;
+              const startAt = Number(musicMessage.startAt) || 0;
+              const shouldPlay = type === "PLAY" || type === "NEXT" || type === "PREVIOUS" ||
+                (type === "ROOM_STATE" && musicMessage.action === "PLAY") ||
+                (type === "SEEK" && startAt > 0);
+              if (shouldPlay) schedulePlayback(incomingSong, position, startAt);
+              else loadSong(incomingSong, type === "SONG_CHANGE" ? 0 : position);
               return;
             }
           } catch (err) {
@@ -1442,6 +1123,10 @@ useEffect(() => {
             clientIdRef.current,
         }),
       });
+      stopClock();
+      // JOIN is sent first so the server can authorize subsequent probes.
+      initialClockTimer = window.setTimeout(pingClock, 1500);
+      clockTimer = window.setInterval(pingClock, 15000);
     };
 
     client.onStompError = (
@@ -1475,12 +1160,18 @@ useEffect(() => {
     };
 
     client.onDisconnect = () => {
+      stopClock();
+      setConnected(false);
+    };
+    client.onWebSocketClose = () => {
+      stopClock();
       setConnected(false);
     };
 
     client.activate();
 
     return () => {
+      stopClock();
       clearScheduledPlayback();
 
       try {
@@ -1539,28 +1230,7 @@ useEffect(() => {
 
     if (!audio) return;
 
-    clearScheduledPlayback();
-
-    currentSongRef.current =
-      song;
-
-    setCurrentSong(song);
-
-    audio.src = resolveAudioUrl(song.file || song.audioUrl);
-    audio.load();
-
-    audio.addEventListener(
-      "loadedmetadata",
-      () => {
-        audio.currentTime = 0;
-        setCurrentTime(0);
-      },
-      { once: true }
-    );
-
-    audio.pause();
-
-    setIsPlaying(false);
+    loadSong(song, 0);
 
     sendMusicMessage(
       "SONG_CHANGE",
@@ -1846,6 +1516,10 @@ useEffect(() => {
   audio.addEventListener("loadeddata", updateDuration);
   audio.addEventListener("play", handlePlay);
   audio.addEventListener("pause", handlePause);
+  audio.addEventListener("playing", correctDrift);
+  audio.addEventListener("seeked", correctDrift);
+  document.addEventListener("visibilitychange", correctDrift);
+  const correctionTimer = window.setInterval(correctDrift, 400);
 
   // In case metadata was already loaded before the listeners attached
   updateTime();
@@ -1858,6 +1532,11 @@ useEffect(() => {
     audio.removeEventListener("loadeddata", updateDuration);
     audio.removeEventListener("play", handlePlay);
     audio.removeEventListener("pause", handlePause);
+    audio.removeEventListener("playing", correctDrift);
+    audio.removeEventListener("seeked", correctDrift);
+    document.removeEventListener("visibilitychange", correctDrift);
+    window.clearInterval(correctionTimer);
+    audio.playbackRate = 1;
   };
 }, []);
   /*
@@ -1871,10 +1550,16 @@ useEffect(() => {
       if (!audio) return;
 
       try {
+        const anchor = playbackAnchorRef.current;
+        if (!anchor) return;
+        if (serverNow() < anchor.startAt) return;
+        audio.currentTime = expectedPosition(anchor, audio);
+        const version = playbackVersionRef.current;
         await audio.play();
-
+        if (version !== playbackVersionRef.current) return;
         setIsPlaying(true);
         setNeedsSync(false);
+        correctDrift();
       } catch (err) {
         console.error(
           "Sync play failed:",
@@ -2365,7 +2050,7 @@ useEffect(() => {
         </aside>
       </div>
 
-      <audio ref={audioRef} onEnded={handleSongEnded} preload="metadata" />
+      <audio ref={audioRef} onEnded={handleSongEnded} onError={handleAudioError} preload="auto" />
       {needsSync && <button className="sync-recovery" onClick={syncAndPlay}>Sync &amp; Play</button>}
 
       <footer className="bottom-player">

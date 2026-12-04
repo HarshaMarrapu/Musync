@@ -170,6 +170,18 @@ public class MusicWebSocketController {
             return;
         }
 
+        // Clock probes are read-only and must pass the membership check above.
+        if ("CLOCK_PING".equals(type)) {
+            MusicMessage reply = new MusicMessage();
+            reply.setType("CLOCK_PONG");
+            reply.setRoomCode(roomCode);
+            reply.setTargetClientId(message.getClientId());
+            reply.setPosition(message.getPosition());
+            reply.setStartAt(System.currentTimeMillis());
+            messagingTemplate.convertAndSend("/topic/rooms/" + roomCode, reply);
+            return;
+        }
+
         /*
          * Initialize room state.
          */
@@ -882,27 +894,10 @@ public class MusicWebSocketController {
 
         if (state.isPlaying()) {
 
-            long now =
-                    System.currentTimeMillis();
-
-            double position =
-                    state.getPosition()
-                            + Math.max(
-                                    0,
-                                    now - state.getStartAt()
-                            ) / 1000.0;
-
-            /*
-             * Account for the 1-second
-             * synchronization delay.
-             */
-            response.setPosition(
-                    position + 1.0
-            );
-
-            response.setStartAt(
-                    now + 1000
-            );
+            // Keep the exact original playback timeline, even if playback
+            // is scheduled in the future or the joining device buffers slowly.
+            response.setPosition(state.getPosition());
+            response.setStartAt(state.getStartAt());
 
         } else {
 
