@@ -11,6 +11,8 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const syncTimeoutRef = useRef(null);
   const playbackAnchorRef = useRef(null);
   const playbackVersionRef = useRef(0);
+  const lastDriftSeekRef = useRef(-Infinity);
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const metadataHandlerRef = useRef(null);
   const clockRef = useRef(null);
   const clockPingRef = useRef(null);
@@ -37,6 +39,7 @@ function MusicRoom({ room, username, token, leaveRoom, logout }) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [needsSync, setNeedsSync] = useState(false);
+  const [roomPlaying, setRoomPlaying] = useState(false);
   const [error, setError] = useState("");
 
   // ---- Chat state ----
@@ -147,53 +150,6 @@ const [songSearchError, setSongSearchError] = useState("");
   }, [currentSong]);
 
   useEffect(() => {
-  if (!songs.length) return;
-
-  let cancelled = false;
-
-  songs.forEach((song) => {
-    if (!song.audioUrl || song.duration > 0) return;
-
-    const tempAudio = new Audio();
-    tempAudio.preload = "metadata";
-
-    tempAudio.onloadedmetadata = () => {
-      if (cancelled) return;
-
-      const realDuration = tempAudio.duration;
-
-      if (!Number.isFinite(realDuration) || realDuration <= 0) {
-        return;
-      }
-
-      setSongs((items) =>
-        items.map((item) =>
-          item.id === song.id
-            ? { ...item, duration: realDuration }
-            : item
-        )
-      );
-
-      if (currentSongRef.current?.id === song.id) {
-        setDuration(realDuration);
-
-        setCurrentSong((current) =>
-          current
-            ? { ...current, duration: realDuration }
-            : current
-        );
-      }
-    };
-
-    tempAudio.src = song.audioUrl;
-  });
-
-  return () => {
-    cancelled = true;
-  };
-}, [songs]);
-
-  useEffect(() => {
     chatEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
@@ -202,55 +158,6 @@ const [songSearchError, setSongSearchError] = useState("");
   useEffect(() => {
     songsRef.current = songs;
   }, [songs]);
-
-useEffect(() => {
-  if (!songs.length) return;
-
-  let cancelled = false;
-
-  songs.forEach((song) => {
-    if (!song.audioUrl || song.duration > 0) return;
-
-    const audio = new Audio();
-    audio.preload = "metadata";
-
-    audio.onloadedmetadata = () => {
-      if (cancelled || !Number.isFinite(audio.duration)) return;
-
-      const realDuration = audio.duration;
-
-      setSongs((items) =>
-        items.map((item) =>
-          item.id === song.id
-            ? { ...item, duration: realDuration }
-            : item
-        )
-      );
-
-      if (currentSongRef.current?.id === song.id) {
-        setCurrentSong((current) =>
-          current
-            ? { ...current, duration: realDuration }
-            : current
-        );
-
-        setDuration(realDuration);
-      }
-
-      audio.src = "";
-    };
-
-    audio.onerror = () => {
-      audio.src = "";
-    };
-
-    audio.src = song.audioUrl;
-  });
-
-  return () => {
-    cancelled = true;
-  };
-}, [songs]);
 
   useEffect(() => {
     shuffleRef.current = shuffleOn;
@@ -341,6 +248,7 @@ useEffect(() => {
   const clearScheduledPlayback = () => {
     playbackVersionRef.current += 1;
     playbackAnchorRef.current = null;
+    lastDriftSeekRef.current = -Infinity;
     if (syncTimeoutRef.current !== null) {
       window.clearTimeout(syncTimeoutRef.current);
       syncTimeoutRef.current = null;
@@ -366,6 +274,14 @@ useEffect(() => {
       return;
     }
     const drift = target - audio.currentTime;
+    // Keep iOS on its native playback rate; avoid repeated seeks while it buffers.
+    if (isIOS) {
+      if (Math.abs(drift) > 0.8 && performance.now() - lastDriftSeekRef.current > 3000) {
+        lastDriftSeekRef.current = performance.now();
+        audio.currentTime = target;
+      }
+      return;
+    }
     if (Math.abs(drift) > 0.45) {
       audio.playbackRate = 1;
       audio.currentTime = target;
@@ -648,6 +564,7 @@ useEffect(() => {
     const version = playbackVersionRef.current;
     audio.pause();
     setIsPlaying(false);
+    setRoomPlaying(false);
     setNeedsSync(false);
     currentSongRef.current = song;
     setCurrentSong(song);
@@ -674,6 +591,8 @@ useEffect(() => {
       startAt: Number(startAt) || serverNow(),
     };
     playbackAnchorRef.current = anchor;
+    setRoomPlaying(true);
+    setNeedsSync(false);
     currentSongRef.current = song;
     setCurrentSong(song);
     if (audio.src !== src) {
@@ -1302,6 +1221,7 @@ useEffect(() => {
 
     audio.pause();
 
+    setRoomPlaying(false);
     setIsPlaying(false);
 
     sendMusicMessage(
@@ -1412,13 +1332,16 @@ useEffect(() => {
       audio?.currentSrc || audio?.src
     );
     setIsPlaying(false);
-    setNeedsSync(false);
+    setNeedsSync(Boolean(playbackAnchorRef.current));
     if (audio?.currentSrc) {
       setError(`Audio file could not be loaded: ${audio.currentSrc}`);
     }
   };
 
   const handleSongEnded = () => {
+    setRoomPlaying(false);
+    setNeedsSync(false);
+    playbackAnchorRef.current = null;
     /*
      * Only an admin should decide what happens
      * after a song ends.
@@ -1498,7 +1421,14 @@ useEffect(() => {
 
   const updateDuration = () => {
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      setDuration(audio.duration);
+      const actual = audio.duration;
+      setDuration(actual);
+      const id = currentSongRef.current?.id;
+      if (id != null) {
+        setCurrentSong(song => song?.id === id && song.duration !== actual ? { ...song, duration: actual } : song);
+        setSongs(items => items.some(song => song.id === id && song.duration !== actual)
+          ? items.map(song => song.id === id ? { ...song, duration: actual } : song) : items);
+      }
     }
   };
 
@@ -1514,7 +1444,7 @@ useEffect(() => {
   audio.addEventListener("loadedmetadata", updateDuration);
   audio.addEventListener("durationchange", updateDuration);
   audio.addEventListener("loadeddata", updateDuration);
-  audio.addEventListener("play", handlePlay);
+  audio.addEventListener("playing", handlePlay);
   audio.addEventListener("pause", handlePause);
   audio.addEventListener("playing", correctDrift);
   audio.addEventListener("seeked", correctDrift);
@@ -1530,7 +1460,7 @@ useEffect(() => {
     audio.removeEventListener("loadedmetadata", updateDuration);
     audio.removeEventListener("durationchange", updateDuration);
     audio.removeEventListener("loadeddata", updateDuration);
-    audio.removeEventListener("play", handlePlay);
+    audio.removeEventListener("playing", handlePlay);
     audio.removeEventListener("pause", handlePause);
     audio.removeEventListener("playing", correctDrift);
     audio.removeEventListener("seeked", correctDrift);
@@ -1542,33 +1472,46 @@ useEffect(() => {
   /*
    * Browser autoplay recovery.
    */
-  const syncAndPlay =
-    async () => {
-      const audio =
-        audioRef.current;
-
-      if (!audio) return;
-
-      try {
-        const anchor = playbackAnchorRef.current;
-        if (!anchor) return;
-        if (serverNow() < anchor.startAt) return;
-        audio.currentTime = expectedPosition(anchor, audio);
-        const version = playbackVersionRef.current;
-        await audio.play();
-        if (version !== playbackVersionRef.current) return;
-        setIsPlaying(true);
-        setNeedsSync(false);
-        correctDrift();
-      } catch (err) {
-        console.error(
-          "Sync play failed:",
-          err
-        );
-
-        setNeedsSync(true);
+  const syncAndPlay = async () => {
+    const audio = audioRef.current;
+    const anchor = playbackAnchorRef.current;
+    if (!audio || !anchor) return;
+    const version = playbackVersionRef.current;
+    // The explicit tap owns this playback attempt, not the old timer.
+    if (syncTimeoutRef.current !== null) {
+      window.clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+    if (metadataHandlerRef.current) {
+      audio.removeEventListener("loadedmetadata", metadataHandlerRef.current);
+      metadataHandlerRef.current = null;
+    }
+    try {
+      audio.muted = false;
+      audio.playbackRate = 1;
+      if (audio.src !== anchor.src) audio.src = anchor.src;
+      if (audio.error) audio.load();
+      // Must happen directly inside the click handler, before any await or timer.
+      await audio.play();
+      if (version !== playbackVersionRef.current) return;
+      if (serverNow() >= anchor.startAt && audio.readyState >= 1) {
+        const target = expectedPosition(anchor, audio);
+        if (Math.abs(target - audio.currentTime) > 0.3) {
+          lastDriftSeekRef.current = performance.now();
+          audio.currentTime = target;
+        }
       }
-    };
+      setIsPlaying(true);
+      setNeedsSync(false);
+      setError("");
+    } catch (err) {
+      if (version !== playbackVersionRef.current) return;
+      console.error("Local playback failed:", err);
+      setIsPlaying(false);
+      setNeedsSync(true);
+      showNotice("Audio could not start: " + (err?.name || "Unknown error"));
+    }
+  };
 
   const formatTime =
     (seconds) => {
@@ -2051,7 +1994,10 @@ useEffect(() => {
       </div>
 
       <audio ref={audioRef} onEnded={handleSongEnded} onError={handleAudioError} preload="auto" />
-      {needsSync && <button className="sync-recovery" onClick={syncAndPlay}>Sync &amp; Play</button>}
+      {roomPlaying && <button type="button" className="sync-recovery" onClick={syncAndPlay}
+        style={{ fontSize: 14, padding: "12px 16px" }}>
+        {needsSync || !isPlaying ? "Tap to play audio" : "Resync my audio"}
+      </button>}
 
       <footer className="bottom-player">
         <div className="bottom-song">
