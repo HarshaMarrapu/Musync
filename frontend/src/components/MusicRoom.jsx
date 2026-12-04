@@ -277,7 +277,7 @@ const [songSearchError, setSongSearchError] = useState("");
     const drift = target - audio.currentTime;
     // Keep iOS on its native playback rate; avoid repeated seeks while it buffers.
     if (isIOS) {
-      if (Math.abs(drift) > 0.8 && performance.now() - lastDriftSeekRef.current > 3000) {
+      if (Math.abs(drift) > 0.25 && performance.now() - lastDriftSeekRef.current > 3000) {
         lastDriftSeekRef.current = performance.now();
         audio.currentTime = target;
       }
